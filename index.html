@@ -51,7 +51,7 @@ button.pick.on { background: #000; color: #fff; }
 (function () {
   // server.py changes this to '' so that requests go through it.
   var API = 'https://transport.opendata.ch';
-  var FETCH_EVERY = 60, FLASH_EVERY = 10, COUNTDOWN_MAX = 59, COLS = 140, PITCH = 16;
+  var FETCH_EVERY = 60, FLASH_EVERY = 10, COUNTDOWN_MAX = 59, COLS = 160, PITCH = 16;
 
   // Ask only for what is shown; full answers are too heavy for an e-reader.
   var FIELDS = '', WANT = ['station/name', 'stationboard/category', 'stationboard/number', 'stationboard/to',
@@ -171,28 +171,48 @@ button.pick.on { background: #000; color: #fff; }
     document.body.style.fontSize = Math.max(14, Math.min(32, Math.round(w / 26))) + 'px';
   }
 
-  // 5x7 dot font: each pair of hex digits is one column, lowest bit at the top.
+  // Dot font of the Zurich stop signs, rebuilt from photos by Stefan Schueller.
+  // Copyright (c) 2022 Stefan Schueller, MIT licence, see FONT-LICENSE.md.
+  // Added here in the same style: J Q X j x ( ) & + ?, capital umlauts and accented letters.
+  // Each entry: width, first row, then three hex digits per row with the left dot highest. '@' is the vehicle.
   var FONT = {
-    ' ': '0000', '!': '5F', '(': '1C2241', ')': '41221C', '+': '08083E0808', ',': '5030', '-': '08080808', '.': '6060',
-    '/': '2010080402', ':': '3636', '&': '3649552250', "'": '0201', '`': '0102', '?': '0201510906',
-    '0': '3E4141413E', '1': '427F40', '2': '4261514946', '3': '2141454B31', '4': '1814127F10', '5': '2745454539',
-    '6': '3C4A494930', '7': '0171090503', '8': '3649494936', '9': '064949291E',
-    A: '7E1111117E', B: '7F49494936', C: '3E41414122', D: '7F4141221C', E: '7F49494941', F: '7F09090901', G: '3E4149497A',
-    H: '7F0808087F', I: '417F41', J: '2040413F01', K: '7F08142241', L: '7F40404040', M: '7F020C027F', N: '7F0408107F',
-    O: '3E4141413E', P: '7F09090906', Q: '3E4151215E', R: '7F09192946', S: '4649494931', T: '01017F0101', U: '3F4040403F',
-    V: '1F2040201F', W: '3F4038403F', X: '6314081463', Y: '0708700807', Z: '6151494543',
-    a: '2054545478', b: '7F48444438', c: '3844444428', d: '384444487F', e: '3854545418', f: '087E0902', g: '1854543C',
-    h: '7F08040478', i: '447D40', j: '40403D', k: '7F102844', l: '417F40', m: '7C04180478', n: '7C08040478',
-    o: '3844444438', p: '7C14141408', q: '081414147C', r: '7C080408', s: '4854545424', t: '043F4440', u: '3C4040207C',
-    v: '1C2040201C', w: '3C4030403C', x: '4428102844', y: '1C5050503C', z: '4464544C44'
+    '&': '71700d80d80700600f60dc0cc0760', "'": '11800800800', '(': '31600c00c00c00c00c00c00c00600',
+    ')': '31c00600600600600600600600c00', '*': '45a80700f80700a80', '+': '63300300fc0fc0300300', ',': '27600600c00c00',
+    '-': '64fc0fc0', '.': '28c00c00', '/': '41300300300600600600c00c00c00', '0': '61780cc0cc0cc0cc0cc0cc0cc0780',
+    '1': '51300700f00300300300300300300', '2': '61780cc0cc00c0180300600cc0fc0', '3': '61780cc0cc00c01800c0cc0cc0780',
+    '4': '61c00c00c00d80d80fc0180180180', '5': '61fc0cc0c00c00f800c00c0cc0780', '6': '61780cc0c00c00f80cc0cc0cc0780',
+    '7': '61fc0cc00c0180300600c00c00c00', '8': '61780cc0cc0cc0780cc0cc0cc0780', '9': '61780cc0cc0cc07c00c00c0cc0780',
+    ':': '24c00c00000000c00c00', '<': '51180300600c00600300180', '>': '51c00600300180300600c00',
+    '?': '61780cc00c0180300300000300300', '@': '807e0810ff0810810810810ff0bd0ff0420', 'A': '61780cc0cc0cc0cc0fc0cc0cc0cc0',
+    'B': '61f80cc0cc0cc0f80cc0cc0cc0f80', 'C': '61780cc0cc0c00c00c00cc0cc0780', 'D': '61f80cc0cc0cc0cc0cc0cc0cc0f80',
+    'E': '61fc0cc0c00c00f00c00c00cc0fc0', 'F': '61fc0cc0c00c00f00c00c00c00c00', 'G': '61780cc0cc0c00c00dc0cc0cc0780',
+    'H': '61cc0cc0cc0cc0fc0cc0cc0cc0cc0', 'I': '21c00c00c00c00c00c00c00c00c00', 'J': '610c00c00c00c00c00c0cc0cc0780',
+    'K': '61cc0cc0d80f00e00f00d80cc0cc0', 'L': '61c00c00c00c00c00c00c00cc0fc0', 'M': '81c30e70ff0db0c30c30c30c30c30',
+    'N': '61c60c60e60f60de0ce0c60c60c60', 'O': '61780cc0cc0cc0cc0cc0cc0cc0780', 'P': '61f80cc0cc0cc0f80c00c00c00c00',
+    'Q': '61780cc0cc0cc0cc0cc0dc0cc0740', 'R': '61f80cc0cc0cc0f80f00dc0cc0cc0', 'S': '61780cc0c00e007801c00c0cc0780',
+    'T': '61fc0b40300300300300300300300', 'U': '61cc0cc0cc0cc0cc0cc0cc0cc0780', 'V': '61cc0cc0cc0cc0cc0cc0cc0780300',
+    'W': '81c30c30c30c30c30db0db07e0240', 'X': '61cc0cc0cc0780300780cc0cc0cc0', 'Y': '61cc0cc0cc0cc0780300300300300',
+    'Z': '61fc0cc00c0180300600c00cc0fc0', '`': '21c00c00800', 'a': '63780cc00c07c0cc0cc0740',
+    'b': '61c00c00f80cc0cc0cc0cc0cc0f80', 'c': '63780cc0c00c00c00cc0780', 'd': '610c00c07c0cc0cc0cc0cc0cc07c0',
+    'e': '63780cc0cc0fc0c00cc0780', 'f': '41300600600f00600600600600600', 'g': '63780cc0cc0cc0cc07c00c0cc0780',
+    'h': '61c00c00f80cc0cc0cc0cc0cc0cc0', 'i': '20c00c00000c00c00c00c00c00c00c00',
+    'j': '40300300000300300300300300300300300c00', 'k': '61c00c00cc0d80f00f00d80cc0c40', 'l': '31c00c00c00c00c00c00c00c00600',
+    'm': '93db0ff8c98c98c98c98c98', 'n': '63d80fc0cc0cc0cc0cc0cc0', 'o': '63780cc0cc0cc0cc0cc0780',
+    'p': '63f80cc0cc0cc0cc0cc0f80c00c00', 'q': '637c0cc0cc0cc0cc0cc07c00c00c0', 'r': '43b00f00c00c00c00c00c00',
+    's': '63780cc0c007800c0cc0780', 't': '41600600f00600600600600600300', 'u': '63cc0cc0cc0cc0cc0fc06c0',
+    'v': '63cc0cc0cc0cc0cc0780300', 'w': '93c18c18c98c98c987f0360', 'x': '63cc0cc0780300780cc0cc0',
+    'y': '53cc0cc0cc0cc0cc03c00c0cc0780', 'z': '63fc08c0180300600c40fc0', '\u00c4': '60cc0000780cc0cc0cc0fc0cc0cc0cc0',
+    '\u00d6': '60cc0000780cc0cc0cc0cc0cc0cc0780', '\u00dc': '60cc0000cc0cc0cc0cc0cc0cc0cc0780',
+    '\u00e0': '60600300000780cc00c07c0cc0cc0740', '\u00e1': '60180300000780cc00c07c0cc0cc0740',
+    '\u00e2': '60300480000780cc00c07c0cc0cc0740', '\u00e4': '60cc0cc0000780cc00c07c0cc0cc0740',
+    '\u00e7': '63780cc0c00c00c00cc0780300600', '\u00e8': '60600300000780cc0cc0fc0c00cc0780',
+    '\u00e9': '60180300000780cc0cc0fc0c00cc0780', '\u00ea': '60300480000780cc0cc0fc0c00cc0780',
+    '\u00eb': '60cc0cc0000780cc0cc0fc0c00cc0780', '\u00ee': '40600900000600600600600600600600',
+    '\u00ef': '40900900000600600600600600600600', '\u00f2': '60600300000780cc0cc0cc0cc0cc0780',
+    '\u00f3': '60180300000780cc0cc0cc0cc0cc0780', '\u00f4': '60300480000780cc0cc0cc0cc0cc0780',
+    '\u00f6': '60cc0cc0000780cc0cc0cc0cc0cc0780', '\u00f9': '60600300000cc0cc0cc0cc0cc0fc06c0',
+    '\u00fb': '60300480000cc0cc0cc0cc0cc0fc06c0', '\u00fc': '60cc0cc0000cc0cc0cc0cc0cc0fc06c0'
   };
-  // base letter, then the columns that carry the mark above it
-  var MARK = {
-    '\u00e4': 'a13', '\u00f6': 'o13', '\u00fc': 'u13', '\u00c4': 'A13', '\u00d6': 'O13', '\u00dc': 'U13',
-    '\u00e9': 'e23', '\u00c9': 'E23', '\u00e8': 'e12', '\u00c8': 'E12', '\u00e0': 'a12', '\u00f9': 'u12', '\u00f2': 'o12',
-    '\u00e2': 'a123', '\u00ea': 'e123', '\u00f4': 'o123', '\u00fb': 'u123', '\u00eb': 'e13', '\u00ef': 'i02', '\u00ee': 'i012', '\u00e7': 'c'
-  };
-  var TRAM = ['..#####..', '....#....', '.#######.', '.#..#..#.', '.#######.', '.#######.', '..#...#..'];
 
   var pen, cell, dot, turned, DW, DH;
   function plot(x, y) {
@@ -201,26 +221,22 @@ button.pick.on { background: #000; color: #fff; }
     else pen.fillRect(x * cell + Math.floor((DW - COLS * cell) / 2), y * cell, dot, dot);
   }
   function glyph(c) {
-    var m = MARK[c], g = { up: [], cols: [] }, h, i;
+    if (c === ' ') return { w: 5, top: 0, rows: [] };
     if (c === '\u2019') c = "'";
-    h = FONT[m ? m.charAt(0) : c] || FONT['?'];
-    for (i = 0; i < h.length; i += 2) g.cols.push(parseInt(h.substr(i, 2), 16));
-    for (i = 1; m && i < m.length; i++) g.up.push(+m.charAt(i));
-    g.high = /[A-Z]/.test(m || '');
-    if (m && m.charAt(0) === 'i') g.cols[1] = 0x7C;
+    var h = FONT[c] || FONT[c.toLowerCase()] || FONT['?'], g = { w: parseInt(h.charAt(0), 16), top: +h.charAt(1), rows: [] }, i;
+    for (i = 2; i < h.length; i += 3) g.rows.push(parseInt(h.substr(i, 3), 16));
     return g;
   }
   function measure(t) {
-    for (var w = 0, i = 0; i < t.length; i++) w += glyph(t.charAt(i)).cols.length + 1;
+    for (var w = 0, i = 0; i < t.length; i++) w += glyph(t.charAt(i)).w + 1;
     return w - 1;
   }
   function write(t, x, y) {
     var i, j, k, g;
     for (i = 0; i < t.length; i++) {
       g = glyph(t.charAt(i));
-      for (j = 0; j < g.cols.length; j++) for (k = 0; k < 7; k++) if (g.cols[j] >> k & 1) plot(x + j, y + k);
-      for (j = 0; j < g.up.length; j++) plot(x + g.up[j], g.high ? y - 2 : y);
-      x += g.cols.length + 1;
+      for (k = 0; k < g.rows.length; k++) for (j = 0; j < 12; j++) if (g.rows[k] >> (11 - j) & 1) plot(x + j, y + g.top + k);
+      x += g.w + 1;
     }
   }
   function fit(t, w) {
@@ -230,7 +246,7 @@ button.pick.on { background: #000; color: #fff; }
   }
 
   function draw() {
-    var t = now(), cv = $('board'), r = window.devicePixelRatio || 1, shown = 0, i, j, d, y, min, text, due, max, w, left;
+    var t = now(), cv = $('board'), r = window.devicePixelRatio || 1, shown = 0, i, d, y, min, text, due, max, w, left;
     var W = window.innerWidth || 600, H = window.innerHeight || 800;
     DW = Math.round(W * r); DH = Math.round(H * r);
     cv.width = DW; cv.height = DH; cv.style.width = W + 'px'; cv.style.height = H + 'px';
@@ -242,24 +258,23 @@ button.pick.on { background: #000; color: #fff; }
     if (turned) turned += Math.floor((DH - COLS * cell) / 2);
     var tall = Math.floor((turned ? DW : DH) / cell);
 
-    text = failed ? (lastOk ? 'No connection since ' + hhmm(lastOk) : 'No connection') : deps ? '' : 'Loading';
+    text = failed ? (lastOk ? 'Offline since ' + hhmm(lastOk) : 'No connection') : deps ? '' : 'Loading';
     max = Math.max(1, Math.floor((tall - 4) / PITCH) - (text ? 1 : 0));
-    var top = Math.floor((tall - (max + (text ? 1 : 0)) * PITCH) / 2) + 5;
+    var top = Math.floor((tall - (max + (text ? 1 : 0)) * PITCH) / 2) + 3;
 
     for (i = 0; deps && i < deps.length && shown < max; i++) {
       d = deps[i];
       min = Math.floor((d.at - t) / 60000);
       if (d.at - t < -20000 || min < cfg.walk || !wanted(d)) continue;
       y = top + shown * PITCH; shown++;
-      write(d.line, 17 - measure(d.line), y);
+      write(d.line, 23 - measure(d.line), y);
       // ` marks a live time and ' a timetable time, as on the signs at Zurich stops
-      due = d.cancelled ? '--' : min > COUNTDOWN_MAX ? hhmm(d.at) : min < 1 ? '' : min + (d.live ? '`' : "'");
-      w = due ? measure(due) : 9;
-      if (due) write(due, COLS - w, y);
-      else for (j = 0; j < 63; j++) if (TRAM[Math.floor(j / 9)].charAt(j % 9) === '#') plot(COLS - 9 + j % 9, y + Math.floor(j / 9));
+      due = d.cancelled ? '--' : min > COUNTDOWN_MAX ? hhmm(d.at) : min < 1 ? '@' : min + (d.live ? '`' : "'");
+      w = measure(due);
+      write(due, COLS - w, y);
       left = fit(city && d.to.indexOf(city + ',') === 0 ? trim(d.to.substring(city.length + 1)) :
-        city && d.to.indexOf(city + ' ') === 0 && d.to.indexOf(',') > 0 ? d.to.substring(city.length + 1) : d.to, COLS - 22 - Math.max(w, 14) - 3);
-      write(left, 22, y);
+        city && d.to.indexOf(city + ' ') === 0 && d.to.indexOf(',') > 0 ? d.to.substring(city.length + 1) : d.to, COLS - 27 - Math.max(w, 16) - 4);
+      write(left, 27, y);
     }
     if (!text && !shown) { text = 'No departures found'; }
     if (text) write(text, 5, top + (shown ? max : 0) * PITCH);
