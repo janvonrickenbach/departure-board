@@ -8,23 +8,8 @@
 <style>
 html, body { margin: 0; padding: 0; background: #fff; color: #000; }
 body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; overflow-x: hidden; }
-#board, #setup { padding: 0 4%; }
-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-td { padding: 0; vertical-align: middle; }
-#head td { padding: .55em 0 .45em; font-weight: bold; }
-#stop { font-size: 1.15em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
-#clock { width: 4em; text-align: right; font-size: 1.15em; }
-#rows { border-top: 4px solid #000; }
-#rows td { border-bottom: 1px solid #000; }
-.line { width: 3.6em; }
-.badge { display: inline-block; min-width: 1.5em; padding: .1em .2em; background: #000; color: #fff; text-align: center; font-weight: bold; font-size: 1.6em; line-height: 1.2; }
-.badge.long { font-size: 1.05em; line-height: 1.83; }
-.dest { font-size: 1.2em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.sub { font-size: .62em; }
-.due { width: 2.5em; text-align: right; font-weight: bold; font-size: 1.9em; white-space: nowrap; }
-.due.time { font-size: 1.4em; width: 3.4em; }
-.gone { text-decoration: line-through; }
-#note { font-size: .75em; padding: .8em 0; }
+#setup { padding: 0 4%; }
+#board { position: absolute; left: 0; top: 0; background: #000; display: block; cursor: pointer; }
 #setup { max-width: 34em; padding-top: 1em; padding-bottom: 2em; }
 h1 { font-size: 1.5em; margin: 0 0 .8em; }
 label { display: block; font-weight: bold; margin: 1em 0 .3em; }
@@ -32,16 +17,13 @@ input { width: 100%; box-sizing: border-box; -webkit-box-sizing: border-box; fon
 button { font: inherit; font-weight: bold; padding: .6em 1em; margin-top: .8em; border: 2px solid #000; background: #000; color: #fff; border-radius: 0; -webkit-appearance: none; }
 button.pick { display: block; width: 100%; text-align: left; background: #fff; color: #000; font-weight: normal; margin-top: -2px; }
 button.pick.on { background: #000; color: #fff; }
+#turn { width: 1.4em; height: 1.4em; vertical-align: middle; -webkit-appearance: checkbox; }
 #found { margin-top: .8em; }
-#flash { display: none; position: fixed; left: 0; top: 0; width: 100%; height: 100%; background: #000; }
+#flash { display: none; position: fixed; left: 0; top: 0; width: 100%; height: 100%; background: #fff; }
 </style>
 </head>
 <body>
-<div id="board" style="display:none">
-  <table id="head"><tr><td id="stop"></td><td id="clock"></td></tr></table>
-  <table id="rows"><tbody id="list"></tbody></table>
-  <div id="note"></div>
-</div>
+<canvas id="board" style="display:none"></canvas>
 
 <div id="setup" style="display:none">
   <h1>Choose your stop</h1>
@@ -58,6 +40,7 @@ button.pick.on { background: #000; color: #fff; }
     <input id="to" type="text" autocomplete="off">
     <label for="walk">Walk to the stop, in minutes</label>
     <input id="walk" type="text" autocomplete="off">
+    <label><input id="turn" type="checkbox"> Turn sideways (e-reader lies on its long edge)</label>
     <button type="submit">Show departures</button>
     <div id="msg"></div>
   </form>
@@ -68,7 +51,7 @@ button.pick.on { background: #000; color: #fff; }
 (function () {
   // server.py changes this to '' so that requests go through it.
   var API = 'https://transport.opendata.ch';
-  var FETCH_EVERY = 60, FLASH_EVERY = 10, COUNTDOWN_MAX = 30;
+  var FETCH_EVERY = 60, FLASH_EVERY = 10, COUNTDOWN_MAX = 59, COLS = 140, PITCH = 16;
 
   // Ask only for what is shown; full answers are too heavy for an e-reader.
   var FIELDS = '', WANT = ['station/name', 'stationboard/category', 'stationboard/number', 'stationboard/to',
@@ -185,49 +168,101 @@ button.pick.on { background: #000; color: #fff; }
 
   function size() {
     var w = window.innerWidth || document.documentElement.clientWidth || 600;
-    document.body.style.fontSize = Math.max(14, Math.min(48, Math.round(Math.min(w / 24, (window.innerHeight || 800) / 24)))) + 'px';
+    document.body.style.fontSize = Math.max(14, Math.min(32, Math.round(w / 26))) + 'px';
+  }
+
+  // 5x7 dot font: each pair of hex digits is one column, lowest bit at the top.
+  var FONT = {
+    ' ': '0000', '!': '5F', '(': '1C2241', ')': '41221C', '+': '08083E0808', ',': '5030', '-': '08080808', '.': '6060',
+    '/': '2010080402', ':': '3636', '&': '3649552250', "'": '0201', '`': '0102', '?': '0201510906',
+    '0': '3E4141413E', '1': '427F40', '2': '4261514946', '3': '2141454B31', '4': '1814127F10', '5': '2745454539',
+    '6': '3C4A494930', '7': '0171090503', '8': '3649494936', '9': '064949291E',
+    A: '7E1111117E', B: '7F49494936', C: '3E41414122', D: '7F4141221C', E: '7F49494941', F: '7F09090901', G: '3E4149497A',
+    H: '7F0808087F', I: '417F41', J: '2040413F01', K: '7F08142241', L: '7F40404040', M: '7F020C027F', N: '7F0408107F',
+    O: '3E4141413E', P: '7F09090906', Q: '3E4151215E', R: '7F09192946', S: '4649494931', T: '01017F0101', U: '3F4040403F',
+    V: '1F2040201F', W: '3F4038403F', X: '6314081463', Y: '0708700807', Z: '6151494543',
+    a: '2054545478', b: '7F48444438', c: '3844444428', d: '384444487F', e: '3854545418', f: '087E0902', g: '1854543C',
+    h: '7F08040478', i: '447D40', j: '40403D', k: '7F102844', l: '417F40', m: '7C04180478', n: '7C08040478',
+    o: '3844444438', p: '7C14141408', q: '081414147C', r: '7C080408', s: '4854545424', t: '043F4440', u: '3C4040207C',
+    v: '1C2040201C', w: '3C4030403C', x: '4428102844', y: '1C5050503C', z: '4464544C44'
+  };
+  // base letter, then the columns that carry the mark above it
+  var MARK = {
+    '\u00e4': 'a13', '\u00f6': 'o13', '\u00fc': 'u13', '\u00c4': 'A13', '\u00d6': 'O13', '\u00dc': 'U13',
+    '\u00e9': 'e23', '\u00c9': 'E23', '\u00e8': 'e12', '\u00c8': 'E12', '\u00e0': 'a12', '\u00f9': 'u12', '\u00f2': 'o12',
+    '\u00e2': 'a123', '\u00ea': 'e123', '\u00f4': 'o123', '\u00fb': 'u123', '\u00eb': 'e13', '\u00ef': 'i02', '\u00ee': 'i012', '\u00e7': 'c'
+  };
+  var TRAM = ['..#####..', '....#....', '.#######.', '.#..#..#.', '.#######.', '.#######.', '..#...#..'];
+
+  var pen, cell, dot, turned, DW, DH;
+  function plot(x, y) {
+    if (x < 0 || y < 0 || x >= COLS) return;
+    if (turned) pen.fillRect(DW - (y + 1) * cell, x * cell + turned - 1, dot, dot);
+    else pen.fillRect(x * cell + Math.floor((DW - COLS * cell) / 2), y * cell, dot, dot);
+  }
+  function glyph(c) {
+    var m = MARK[c], g = { up: [], cols: [] }, h, i;
+    if (c === '\u2019') c = "'";
+    h = FONT[m ? m.charAt(0) : c] || FONT['?'];
+    for (i = 0; i < h.length; i += 2) g.cols.push(parseInt(h.substr(i, 2), 16));
+    for (i = 1; m && i < m.length; i++) g.up.push(+m.charAt(i));
+    g.high = /[A-Z]/.test(m || '');
+    if (m && m.charAt(0) === 'i') g.cols[1] = 0x7C;
+    return g;
+  }
+  function measure(t) {
+    for (var w = 0, i = 0; i < t.length; i++) w += glyph(t.charAt(i)).cols.length + 1;
+    return w - 1;
+  }
+  function write(t, x, y) {
+    var i, j, k, g;
+    for (i = 0; i < t.length; i++) {
+      g = glyph(t.charAt(i));
+      for (j = 0; j < g.cols.length; j++) for (k = 0; k < 7; k++) if (g.cols[j] >> k & 1) plot(x + j, y + k);
+      for (j = 0; j < g.up.length; j++) plot(x + g.up[j], g.high ? y - 2 : y);
+      x += g.cols.length + 1;
+    }
+  }
+  function fit(t, w) {
+    t = t.replace(/\bBahnhof\b/, 'Bhf');
+    while (t && measure(t) > w) t = t.substring(0, t.length - 1);
+    return trim(t).replace(/[,\/(.-]$/, '');
   }
 
   function draw() {
-    var t = now(), body = $('list'), shown = 0, i, d, min, tr, td, b, sub, text, isTime;
-    var h = window.innerHeight || 800, fs = parseInt(document.body.style.fontSize, 10);
-    var rowH = Math.round(fs * 3.5);
-    var max = Math.max(3, Math.floor((h - fs * 5.2) / rowH));
-    rowH = Math.min(Math.round(fs * 4.2), Math.floor((h - fs * 5.2) / max));   // fill the screen
-    $('clock').innerHTML = hhmm(t);
-    clear(body);
+    var t = now(), cv = $('board'), r = window.devicePixelRatio || 1, shown = 0, i, j, d, y, min, text, due, max, w, left;
+    var W = window.innerWidth || 600, H = window.innerHeight || 800;
+    DW = Math.round(W * r); DH = Math.round(H * r);
+    cv.width = DW; cv.height = DH; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    pen = cv.getContext('2d');
+    pen.fillStyle = '#000'; pen.fillRect(0, 0, DW, DH); pen.fillStyle = '#fff';
+    turned = cfg.turn === '1' ? 1 : 0;
+    cell = Math.max(1, Math.floor((turned ? DH : DW) / (COLS + 4)));
+    dot = cell > 3 ? cell - 1 : cell;
+    if (turned) turned += Math.floor((DH - COLS * cell) / 2);
+    var tall = Math.floor((turned ? DW : DH) / cell);
+
+    text = failed ? (lastOk ? 'No connection since ' + hhmm(lastOk) : 'No connection') : deps ? '' : 'Loading';
+    max = Math.max(1, Math.floor((tall - 4) / PITCH) - (text ? 1 : 0));
+    var top = Math.floor((tall - (max + (text ? 1 : 0)) * PITCH) / 2) + 5;
+
     for (i = 0; deps && i < deps.length && shown < max; i++) {
       d = deps[i];
       min = Math.floor((d.at - t) / 60000);
       if (d.at - t < -20000 || min < cfg.walk || !wanted(d)) continue;
-      if (min < 0) min = 0;
-      shown++;
-      tr = el('tr'); tr.style.height = rowH + 'px';
-      td = el('td', 'line');
-      td.appendChild(el('span', 'badge' + (d.line.length > 3 ? ' long' : ''), d.line));
-      tr.appendChild(td);
-
-      text = city && d.to.indexOf(city + ',') === 0 ? trim(d.to.substring(city.length + 1)) :
-        city && d.to.indexOf(city + ' ') === 0 && d.to.indexOf(',') > 0 ? d.to.substring(city.length + 1) : d.to;
-      td = el('td', 'dest'); td.appendChild(el('span', d.cancelled ? 'gone' : '', text));
-      b = Math.round((d.at - d.plan) / 60000);
-      sub = d.cancelled ? 'Cancelled' : b > 0 ? hhmm(d.plan) + ' +' + b + ' min' : d.live ? '' : 'Scheduled';
-      if (sub) td.appendChild(el('div', 'sub', sub));
-      tr.appendChild(td);
-
-      isTime = d.cancelled || min > COUNTDOWN_MAX;
-      td = el('td', 'due' + (isTime ? ' time' : ''), isTime ? hhmm(d.cancelled ? d.plan : d.at) : min === 0 ? 'now' : min + '\u2032');
-      if (d.cancelled) td.className += ' gone';
-      tr.appendChild(td);
-      body.appendChild(tr);
+      y = top + shown * PITCH; shown++;
+      write(d.line, 17 - measure(d.line), y);
+      // ` marks a live time and ' a timetable time, as on the signs at Zurich stops
+      due = d.cancelled ? '--' : min > COUNTDOWN_MAX ? hhmm(d.at) : min < 1 ? '' : min + (d.live ? '`' : "'");
+      w = due ? measure(due) : 9;
+      if (due) write(due, COLS - w, y);
+      else for (j = 0; j < 63; j++) if (TRAM[Math.floor(j / 9)].charAt(j % 9) === '#') plot(COLS - 9 + j % 9, y + Math.floor(j / 9));
+      left = fit(city && d.to.indexOf(city + ',') === 0 ? trim(d.to.substring(city.length + 1)) :
+        city && d.to.indexOf(city + ' ') === 0 && d.to.indexOf(',') > 0 ? d.to.substring(city.length + 1) : d.to, COLS - 22 - Math.max(w, 14) - 3);
+      write(left, 22, y);
     }
-    $('note').innerHTML = '';
-    text = '';
-    if (failed) text = lastOk ? 'No connection. Last update ' + hhmm(lastOk) + '.' : 'No connection. Trying again every minute.';
-    else if (!deps) text = 'Loading\u2026';
-    else if (!shown) text = 'No matching departures soon. Tap the stop name to change the settings.';
-    else if (cfg.walk) text = 'Hidden: departures less than ' + cfg.walk + ' min away.';
-    $('note').appendChild(document.createTextNode(text));
+    if (!text && !shown) { text = 'No departures found'; }
+    if (text) write(text, 5, top + (shown ? max : 0) * PITCH);
   }
 
   function load() {
@@ -240,7 +275,6 @@ button.pick.on { background: #000; color: #fff; }
         loading = false;
         var name = (data.station && data.station.name) || cfg.stop || '';
         city = name.indexOf(', ') > 0 ? name.split(', ')[0] : '';
-        clear($('stop')); $('stop').appendChild(document.createTextNode(name));
         deps = convert(data); failed = false; lastOk = now();
         draw();
       },
@@ -248,7 +282,7 @@ button.pick.on { background: #000; color: #fff; }
   }
   function tick() {
     ticks++;
-    if (ticks % FLASH_EVERY === 0) {       // black flash clears e-ink ghosting
+    if (ticks % FLASH_EVERY === 0) {       // white flash clears e-ink ghosting
       $('flash').style.display = 'block';
       setTimeout(function () { $('flash').style.display = 'none'; }, 500);
     }
@@ -258,9 +292,10 @@ button.pick.on { background: #000; color: #fff; }
   // ---------- setup ----------
   var picked = null;
   function setup() {
+    document.body.style.background = '#fff'; document.body.style.overflow = 'auto';
     $('board').style.display = 'none'; $('setup').style.display = 'block';
     $('q').value = cfg.stop || ''; $('lines').value = cfg.lines || '';
-    $('to').value = cfg.to || ''; $('walk').value = cfg.walk || 0;
+    $('to').value = cfg.to || ''; $('walk').value = cfg.walk || 0; $('turn').checked = cfg.turn === '1';
     if (cfg.id) picked = { id: cfg.id, name: cfg.stop };
   }
   function say(box, text) { clear(box); box.appendChild(el('p', '', text)); }
@@ -292,6 +327,7 @@ button.pick.on { background: #000; color: #fff; }
     if (trim($('lines').value)) u += '&lines=' + encodeURIComponent(trim($('lines').value));
     if (trim($('to').value)) u += '&to=' + encodeURIComponent(trim($('to').value));
     if (parseInt($('walk').value, 10) > 0) u += '&walk=' + parseInt($('walk').value, 10);
+    if ($('turn').checked) u += '&turn=1';
     location.href = location.pathname + u;
     return false;
   };
@@ -301,8 +337,8 @@ button.pick.on { background: #000; color: #fff; }
   var timer = null;
   if (cfg.id || cfg.stop) {
     $('board').style.display = 'block';
-    $('stop').appendChild(document.createTextNode(cfg.stop || ''));
-    $('stop').onclick = function () { clearInterval(timer); timer = null; setup(); };
+    document.body.style.background = '#000'; document.body.style.overflow = 'hidden';
+    $('board').onclick = function () { clearInterval(timer); timer = null; setup(); };
     draw(); load();
     timer = setInterval(tick, FETCH_EVERY * 1000);
   } else setup();
