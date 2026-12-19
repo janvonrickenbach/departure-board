@@ -304,6 +304,18 @@ button.pick.on { background: #000; color: #fff; }
     load();
   }
 
+  // First tap: try full screen, which hides the browser bar. Next tap: settings.
+  var triedFull = false;
+  function isFull() { return document.fullscreenElement || document.webkitFullscreenElement || document.webkitIsFullScreen; }
+  function goFull() {
+    var e = document.documentElement, f = e.requestFullscreen || e.webkitRequestFullscreen || e.webkitRequestFullScreen, p;
+    if (triedFull || isFull() || !f) return false;
+    triedFull = true;
+    try { p = f.call(e); if (p && p['catch']) p['catch'](function () {}); } catch (x) { return false; }
+    setTimeout(draw, 800);
+    return true;
+  }
+
   // ---------- setup ----------
   var picked = null;
   function setup() {
@@ -353,7 +365,7 @@ button.pick.on { background: #000; color: #fff; }
   if (cfg.id || cfg.stop) {
     $('board').style.display = 'block';
     document.body.style.background = '#000'; document.body.style.overflow = 'hidden';
-    $('board').onclick = function () { clearInterval(timer); timer = null; setup(); };
+    $('board').onclick = function () { if (goFull()) return; clearInterval(timer); timer = null; setup(); };
     draw(); load();
     timer = setInterval(tick, FETCH_EVERY * 1000);
   } else setup();
