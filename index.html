@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Departures</title>
+<!-- Written in old-style JavaScript and table layout on purpose: e-reader browsers are old. -->
+<style>
+html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; overflow-x: hidden; }
+#board, #setup { padding: 0 4%; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+td { padding: 0; vertical-align: middle; }
+#head td { padding: .55em 0 .45em; font-weight: bold; }
+#stop { font-size: 1.15em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+#clock { width: 4em; text-align: right; font-size: 1.15em; }
+#rows { border-top: 4px solid #000; }
+#rows td { border-bottom: 1px solid #000; }
+.line { width: 3.6em; }
+.badge { display: inline-block; min-width: 1.5em; padding: .1em .2em; background: #000; color: #fff; text-align: center; font-weight: bold; font-size: 1.6em; line-height: 1.2; }
+.badge.long { font-size: 1.05em; line-height: 1.83; }
+.dest { font-size: 1.2em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sub { font-size: .62em; }
+.due { width: 2.5em; text-align: right; font-weight: bold; font-size: 1.9em; white-space: nowrap; }
+.due.time { font-size: 1.4em; width: 3.4em; }
+.gone { text-decoration: line-through; }
+#note { font-size: .75em; padding: .8em 0; }
+#setup { max-width: 34em; padding-top: 1em; padding-bottom: 2em; }
+h1 { font-size: 1.5em; margin: 0 0 .8em; }
+label { display: block; font-weight: bold; margin: 1em 0 .3em; }
+input { width: 100%; box-sizing: border-box; -webkit-box-sizing: border-box; font: inherit; padding: .5em; border: 2px solid #000; background: #fff; color: #000; border-radius: 0; -webkit-appearance: none; }
+button { font: inherit; font-weight: bold; padding: .6em 1em; margin-top: .8em; border: 2px solid #000; background: #000; color: #fff; border-radius: 0; -webkit-appearance: none; }
+button.pick { display: block; width: 100%; text-align: left; background: #fff; color: #000; font-weight: normal; margin-top: -2px; }
+button.pick.on { background: #000; color: #fff; }
+#found { margin-top: .8em; }
+#flash { display: none; position: fixed; left: 0; top: 0; width: 100%; height: 100%; background: #000; }
+</style>
+</head>
+<body>
+<div id="board" style="display:none">
+  <table id="head"><tr><td id="stop"></td><td id="clock"></td></tr></table>
+  <table id="rows"><tbody id="list"></tbody></table>
+  <div id="note"></div>
+</div>
+
+<div id="setup" style="display:none">
+  <h1>Choose your stop</h1>
+  <form id="search">
+    <label for="q">Stop</label>
+    <input id="q" type="text" autocomplete="off">
+    <button type="submit">Search</button>
+  </form>
+  <div id="found"></div>
+  <form id="save">
+    <label for="lines">Lines (optional, e.g. 4, 13)</label>
+    <input id="lines" type="text" autocomplete="off">
+    <label for="to">Destinations (optional, e.g. Tiefenbrunnen)</label>
+    <input id="to" type="text" autocomplete="off">
+    <label for="walk">Walk to the stop, in minutes</label>
+    <input id="walk" type="text" autocomplete="off">
+    <button type="submit">Show departures</button>
+    <div id="msg"></div>
+  </form>
+</div>
+<div id="flash"></div>
+
+<script>
+(function () {
+  // server.py changes this to '' so that requests go through it.
+  var API = 'https://transport.opendata.ch';
+  var FETCH_EVERY = 60, FLASH_EVERY = 10, COUNTDOWN_MAX = 30;
+
+  // Ask only for what is shown; full answers are too heavy for an e-reader.
+  var FIELDS = '', WANT = ['station/name', 'stationboard/category', 'stationboard/number', 'stationboard/to',
+    'stationboard/cancelled', 'stationboard/stop/departure', 'stationboard/stop/delay', 'stationboard/stop/prognosis/departure'];
+  for (var f = 0; f < WANT.length; f++) FIELDS += '&fields%5B%5D=' + encodeURIComponent(WANT[f]);
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s || '').replace(/^\s+|\s+$/g, ''); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function list(s) {
+    var out = [], a = String(s || '').toLowerCase().split(','), i;
+    for (i = 0; i < a.length; i++) if (trim(a[i])) out.push(trim(a[i]));
+    return out;
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.appendChild(document.createTextNode(text));
+    return e;
+  }
+  function clear(e) { while (e.firstChild) e.removeChild(e.firstChild); }
+
+  // Settings live in the address, so a bookmark remembers them.
+  function readCfg() {
+    var c = {}, a = location.search.replace(/^\?/, '').split('&'), i, p;
+    for (i = 0; i < a.length; i++) {
+      p = a[i].split('=');
+      if (p[0]) try { c[p[0]] = decodeURIComponent((p[1] || '').replace(/\+/g, ' ')); } catch (e) {}
+    }
+    c.walk = Math.max(0, parseInt(c.walk, 10) || 0);
+    return c;
+  }
+  var cfg = readCfg();
+
+  var clockShift = 0;          // ms to add to the device clock
+  var zone = null;             // minutes east of UTC, taken from the timetable
+  function now() { return new Date().getTime() + clockShift; }
+  function hhmm(ms) {
+    var d;
+    if (zone === null) { d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+    d = new Date(ms + zone * 60000);
+    return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
+  }
+  function parseIso(s) {
+    var m = /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)(?:([+-])(\d\d):?(\d\d)|Z)$/.exec(s || ''), off;
+    if (!m) return null;
+    off = m[7] ? (m[7] === '-' ? -1 : 1) * (m[8] * 60 + +m[9]) : 0;
+    return { ms: Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - off * 60000, off: off };
+  }
+
+  function get(path, ok, fail) {
+    var x = new XMLHttpRequest(), done = false;
+    function end(err, data) {
+      if (done) return;
+      done = true; clearTimeout(t);
+      if (err) fail(); else ok(data);
+    }
+    var t = setTimeout(function () { end(true); try { x.abort(); } catch (e) {} }, 20000);
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var data = null, d;
+      if (x.status === 200) try { data = JSON.parse(x.responseText); } catch (e) {}
+      if (!data) return end(true);
+      if (API === '') {        // own server: correct a wrong e-reader clock
+        d = Date.parse(x.getResponseHeader('Date') || '');
+        if (d) clockShift = d - new Date().getTime();
+      }
+      end(false, data);
+    };
+    x.open('GET', API + path, true);
+    x.send();
+  }
+
+  // ---------- board ----------
+  var deps = null, city = '', failed = false, lastOk = 0, loading = false, ticks = 0;
+
+  function label(j) {
+    var c = trim(j.category), n = trim(j.number);
+    if (!n) return c || '?';
+    if (/^(T|B|BUS|NFB|NFT|TRO|M|N|BN|TN|FUN|BAT)$/i.test(c)) return n;
+    return n.toUpperCase().indexOf(c.toUpperCase()) === 0 || n.length > 3 ? (n.length > 3 ? c : n) : c + n;
+  }
+  function convert(data) {
+    var out = [], a = data.stationboard || [], i, j, s, p, plan, real, late;
+    for (i = 0; i < a.length; i++) {
+      j = a[i]; s = j.stop || {}; p = s.prognosis || {};
+      plan = parseIso(s.departure);
+      if (!plan) continue;
+      zone = plan.off;
+      real = parseIso(p.departure);
+      late = typeof s.delay === 'number' ? s.delay : null;
+      if (!real && late !== null) real = { ms: plan.ms + late * 60000 };
+      out.push({
+        line: label(j), to: trim(j.to), plan: plan.ms,
+        at: real ? real.ms : plan.ms, live: !!real,
+        cancelled: !!(j.cancelled || s.cancelled)
+      });
+    }
+    out.sort(function (a, b) { return a.at - b.at; });
+    return out;
+  }
+  function wanted(d) {
+    var L = list(cfg.lines), T = list(cfg.to), i, hit;
+    if (L.length) {
+      for (hit = false, i = 0; i < L.length; i++) if (d.line.toLowerCase() === L[i]) hit = true;
+      if (!hit) return false;
+    }
+    if (T.length) {
+      for (hit = false, i = 0; i < T.length; i++) if (d.to.toLowerCase().indexOf(T[i]) >= 0) hit = true;
+      if (!hit) return false;
+    }
+    return true;
+  }
+
+  function size() {
+    var w = window.innerWidth || document.documentElement.clientWidth || 600;
+    document.body.style.fontSize = Math.max(14, Math.min(48, Math.round(Math.min(w / 24, (window.innerHeight || 800) / 24)))) + 'px';
+  }
+
+  function draw() {
+    var t = now(), body = $('list'), shown = 0, i, d, min, tr, td, b, sub, text, isTime;
+    var h = window.innerHeight || 800, fs = parseInt(document.body.style.fontSize, 10);
+    var rowH = Math.round(fs * 3.5);
+    var max = Math.max(3, Math.floor((h - fs * 5.2) / rowH));
+    rowH = Math.min(Math.round(fs * 4.2), Math.floor((h - fs * 5.2) / max));   // fill the screen
+    $('clock').innerHTML = hhmm(t);
+    clear(body);
+    for (i = 0; deps && i < deps.length && shown < max; i++) {
+      d = deps[i];
+      min = Math.floor((d.at - t) / 60000);
+      if (d.at - t < -20000 || min < cfg.walk || !wanted(d)) continue;
+      if (min < 0) min = 0;
+      shown++;
+      tr = el('tr'); tr.style.height = rowH + 'px';
+      td = el('td', 'line');
+      td.appendChild(el('span', 'badge' + (d.line.length > 3 ? ' long' : ''), d.line));
+      tr.appendChild(td);
+
+      text = city && d.to.indexOf(city + ',') === 0 ? trim(d.to.substring(city.length + 1)) :
+        city && d.to.indexOf(city + ' ') === 0 && d.to.indexOf(',') > 0 ? d.to.substring(city.length + 1) : d.to;
+      td = el('td', 'dest'); td.appendChild(el('span', d.cancelled ? 'gone' : '', text));
+      b = Math.round((d.at - d.plan) / 60000);
+      sub = d.cancelled ? 'Cancelled' : b > 0 ? hhmm(d.plan) + ' +' + b + ' min' : d.live ? '' : 'Scheduled';
+      if (sub) td.appendChild(el('div', 'sub', sub));
+      tr.appendChild(td);
+
+      isTime = d.cancelled || min > COUNTDOWN_MAX;
+      td = el('td', 'due' + (isTime ? ' time' : ''), isTime ? hhmm(d.cancelled ? d.plan : d.at) : min === 0 ? 'now' : min + '\u2032');
+      if (d.cancelled) td.className += ' gone';
+      tr.appendChild(td);
+      body.appendChild(tr);
+    }
+    $('note').innerHTML = '';
+    text = '';
+    if (failed) text = lastOk ? 'No connection. Last update ' + hhmm(lastOk) + '.' : 'No connection. Trying again every minute.';
+    else if (!deps) text = 'Loading\u2026';
+    else if (!shown) text = 'No matching departures soon. Tap the stop name to change the settings.';
+    else if (cfg.walk) text = 'Hidden: departures less than ' + cfg.walk + ' min away.';
+    $('note').appendChild(document.createTextNode(text));
+  }
+
+  function load() {
+    if (loading) return;
+    loading = true;
+    var filtered = cfg.lines || cfg.to;
+    get('/v1/stationboard?' + (cfg.id ? 'id=' + encodeURIComponent(cfg.id) : 'station=' + encodeURIComponent(cfg.stop)) +
+        '&limit=' + (filtered ? 80 : 30) + '&showCancelled=1' + FIELDS,
+      function (data) {
+        loading = false;
+        var name = (data.station && data.station.name) || cfg.stop || '';
+        city = name.indexOf(', ') > 0 ? name.split(', ')[0] : '';
+        clear($('stop')); $('stop').appendChild(document.createTextNode(name));
+        deps = convert(data); failed = false; lastOk = now();
+        draw();
+      },
+      function () { loading = false; failed = true; draw(); });
+  }
+  function tick() {
+    ticks++;
+    if (ticks % FLASH_EVERY === 0) {       // black flash clears e-ink ghosting
+      $('flash').style.display = 'block';
+      setTimeout(function () { $('flash').style.display = 'none'; }, 500);
+    }
+    load();
+  }
+
+  // ---------- setup ----------
+  var picked = null;
+  function setup() {
+    $('board').style.display = 'none'; $('setup').style.display = 'block';
+    $('q').value = cfg.stop || ''; $('lines').value = cfg.lines || '';
+    $('to').value = cfg.to || ''; $('walk').value = cfg.walk || 0;
+    if (cfg.id) picked = { id: cfg.id, name: cfg.stop };
+  }
+  function say(box, text) { clear(box); box.appendChild(el('p', '', text)); }
+  function choice(s) {
+    var b = el('button', 'pick', s.name);
+    b.type = 'button';
+    b.onclick = function () {
+      var all = $('found').getElementsByTagName('button'), i;
+      for (i = 0; i < all.length; i++) all[i].className = 'pick';
+      b.className = 'pick on'; picked = s; $('q').value = s.name; clear($('msg'));
+    };
+    return b;
+  }
+  $('search').onsubmit = function () {
+    var q = trim($('q').value);
+    if (!q) return false;
+    picked = null; say($('found'), 'Searching\u2026');
+    get('/v1/locations?type=station&query=' + encodeURIComponent(q), function (data) {
+      var a = data.stations || [], i, n = 0;
+      clear($('found'));
+      for (i = 0; i < a.length && n < 6; i++) if (a[i].id) { $('found').appendChild(choice(a[i])); n++; }
+      if (!n) say($('found'), 'No stop found. Try adding the town, e.g. Z\u00fcrich, Bellevue.');
+    }, function () { say($('found'), 'Search failed. Check the Wi-Fi and try again.'); });
+    return false;
+  };
+  $('save').onsubmit = function () {
+    if (!picked) { say($('msg'), 'Search for a stop and tap it first.'); return false; }
+    var u = '?id=' + encodeURIComponent(picked.id) + '&stop=' + encodeURIComponent(picked.name);
+    if (trim($('lines').value)) u += '&lines=' + encodeURIComponent(trim($('lines').value));
+    if (trim($('to').value)) u += '&to=' + encodeURIComponent(trim($('to').value));
+    if (parseInt($('walk').value, 10) > 0) u += '&walk=' + parseInt($('walk').value, 10);
+    location.href = location.pathname + u;
+    return false;
+  };
+
+  size();
+  window.onresize = function () { size(); if (timer) draw(); };
+  var timer = null;
+  if (cfg.id || cfg.stop) {
+    $('board').style.display = 'block';
+    $('stop').appendChild(document.createTextNode(cfg.stop || ''));
+    $('stop').onclick = function () { clearInterval(timer); timer = null; setup(); };
+    draw(); load();
+    timer = setInterval(tick, FETCH_EVERY * 1000);
+  } else setup();
+})();
+</script>
+</body>
+</html>
