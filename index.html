@@ -18,6 +18,9 @@ button { font: inherit; font-weight: bold; padding: .6em 1em; margin-top: .8em; 
 button.pick { display: block; width: 100%; text-align: left; background: #fff; color: #000; font-weight: normal; margin-top: -2px; }
 button.pick.on { background: #000; color: #fff; }
 #turn { width: 1.4em; height: 1.4em; vertical-align: middle; -webkit-appearance: checkbox; }
+.mine td { border-bottom: 1px solid #000; padding: .4em .3em .4em 0; }
+.mine .w { width: 3.6em; } .mine .x { width: 5.6em; text-align: right; }
+.mine button { margin: 0; padding: .5em .6em; background: #fff; color: #000; }
 #found { margin-top: .8em; }
 #flash { display: none; position: fixed; left: 0; top: 0; width: 100%; height: 100%; background: #fff; }
 </style>
@@ -26,20 +29,19 @@ button.pick.on { background: #000; color: #fff; }
 <canvas id="board" style="display:none"></canvas>
 
 <div id="setup" style="display:none">
-  <h1>Choose your stop</h1>
+  <h1>Choose your stops</h1>
   <form id="search">
-    <label for="q">Stop</label>
+    <label for="q">Search for a stop, then tap it to add it</label>
     <input id="q" type="text" autocomplete="off">
     <button type="submit">Search</button>
   </form>
   <div id="found"></div>
   <form id="save">
+    <div id="mine"></div>
     <label for="lines">Lines (optional, e.g. 4, 13)</label>
     <input id="lines" type="text" autocomplete="off">
     <label for="to">Destinations (optional, e.g. Tiefenbrunnen)</label>
     <input id="to" type="text" autocomplete="off">
-    <label for="walk">Walk to the stop, in minutes</label>
-    <input id="walk" type="text" autocomplete="off">
     <label><input id="turn" type="checkbox"> Turn sideways (e-reader lies on its long edge)</label>
     <button type="submit">Show departures</button>
     <div id="msg"></div>
@@ -51,11 +53,11 @@ button.pick.on { background: #000; color: #fff; }
 (function () {
   // server.py changes this to '' so that requests go through it.
   var API = 'https://transport.opendata.ch';
-  var FETCH_EVERY = 60, FLASH_EVERY = 10, COUNTDOWN_MAX = 59, COLS = 160, PITCH = 16;
+  var FETCH_EVERY = 60, FLASH_EVERY = 10, COUNTDOWN_MAX = 59, COLS = 160, MAX_STOPS = 5, PITCH = 16;
 
   // Ask only for what is shown; full answers are too heavy for an e-reader.
   var FIELDS = '', WANT = ['station/name', 'stationboard/category', 'stationboard/number', 'stationboard/to',
-    'stationboard/cancelled', 'stationboard/stop/departure', 'stationboard/stop/delay', 'stationboard/stop/prognosis/departure'];
+    'stationboard/cancelled', 'stationboard/trip/id', 'stationboard/stop/departure', 'stationboard/stop/delay', 'stationboard/stop/prognosis/departure'];
   for (var f = 0; f < WANT.length; f++) FIELDS += '&fields%5B%5D=' + encodeURIComponent(WANT[f]);
 
   function $(id) { return document.getElementById(id); }
@@ -81,7 +83,11 @@ button.pick.on { background: #000; color: #fff; }
       p = a[i].split('=');
       if (p[0]) try { c[p[0]] = decodeURIComponent((p[1] || '').replace(/\+/g, ' ')); } catch (e) {}
     }
-    c.walk = Math.max(0, parseInt(c.walk, 10) || 0);
+    // Several stops: ids and walking times split by commas, names by |
+    var ids = (c.id || '').split(','), names = (c.stop || '').split('|'), walks = (c.walk || '').split(',');
+    c.stops = [];
+    for (i = 0; i < ids.length && i < MAX_STOPS; i++) if (ids[i] || (i === 0 && names[0]))
+      c.stops.push({ id: ids[i], name: names[i] || ids[i], walk: Math.max(0, parseInt(walks[i], 10) || 0), deps: null, ok: 0, failed: false });
     return c;
   }
   var cfg = readCfg();
@@ -126,7 +132,7 @@ button.pick.on { background: #000; color: #fff; }
   }
 
   // ---------- board ----------
-  var deps = null, city = '', failed = false, lastOk = 0, loading = false, ticks = 0;
+  var deps = null, loading = false, ticks = 0;
 
   function label(j) {
     var c = trim(j.category), n = trim(j.number);
@@ -134,7 +140,7 @@ button.pick.on { background: #000; color: #fff; }
     if (/^(T|B|BUS|NFB|NFT|TRO|M|N|BN|TN|FUN|BAT)$/i.test(c)) return n;
     return n.toUpperCase().indexOf(c.toUpperCase()) === 0 || n.length > 3 ? (n.length > 3 ? c : n) : c + n;
   }
-  function convert(data) {
+  function convert(data, stop, city) {
     var out = [], a = data.stationboard || [], i, j, s, p, plan, real, late;
     for (i = 0; i < a.length; i++) {
       j = a[i]; s = j.stop || {}; p = s.prognosis || {};
@@ -145,7 +151,7 @@ button.pick.on { background: #000; color: #fff; }
       late = typeof s.delay === 'number' ? s.delay : null;
       if (!real && late !== null) real = { ms: plan.ms + late * 60000 };
       out.push({
-        line: label(j), to: trim(j.to), plan: plan.ms,
+        line: label(j), to: trim(j.to), city: city, walk: stop.walk, trip: (j.trip && j.trip.id) || '', plan: plan.ms,
         at: real ? real.ms : plan.ms, live: !!real,
         cancelled: !!(j.cancelled || s.cancelled)
       });
@@ -258,14 +264,17 @@ button.pick.on { background: #000; color: #fff; }
     if (turned) turned += Math.floor((DH - COLS * cell) / 2);
     var tall = Math.floor((turned ? DW : DH) / cell);
 
-    text = failed ? (lastOk ? 'Offline since ' + hhmm(lastOk) : 'No connection') : deps ? '' : 'Loading';
+    text = status();
+    var seen = {}, city;
     max = Math.max(1, Math.floor((tall - 4) / PITCH) - (text ? 1 : 0));
     var top = Math.floor((tall - (max + (text ? 1 : 0)) * PITCH) / 2) + 3;
 
     for (i = 0; deps && i < deps.length && shown < max; i++) {
       d = deps[i];
       min = Math.floor((d.at - t) / 60000);
-      if (d.at - t < -20000 || min < cfg.walk || !wanted(d)) continue;
+      if (d.at - t < -20000 || min < d.walk || !wanted(d)) continue;
+      if (d.trip) { if (seen[d.trip]) continue; seen[d.trip] = true; }   // same tram at a second stop
+      city = d.city;
       y = top + shown * PITCH; shown++;
       write(d.line, 23 - measure(d.line), y);
       // ` marks a live time and ' a timetable time, as on the signs at Zurich stops
@@ -280,20 +289,40 @@ button.pick.on { background: #000; color: #fff; }
     if (text) write(text, 5, top + (shown ? max : 0) * PITCH);
   }
 
+  // One list from all stops, soonest first.
+  function merge() {
+    var i, all = [], any = false;
+    for (i = 0; i < cfg.stops.length; i++) if (cfg.stops[i].deps) { any = true; all = all.concat(cfg.stops[i].deps); }
+    all.sort(function (a, b) { return a.at - b.at; });
+    deps = any ? all : null;
+  }
+  function status() {
+    var i, bad = 0, last = 0, n = cfg.stops.length;
+    for (i = 0; i < n; i++) { if (cfg.stops[i].failed) bad++; last = Math.max(last, cfg.stops[i].ok); }
+    if (!bad) return deps ? '' : 'Loading';
+    if (bad < n) return bad + (bad > 1 ? ' stops' : ' stop') + ' not updated';
+    return last ? 'Offline since ' + hhmm(last) : 'No connection';
+  }
   function load() {
     if (loading) return;
     loading = true;
-    var filtered = cfg.lines || cfg.to;
-    get('/v1/stationboard?' + (cfg.id ? 'id=' + encodeURIComponent(cfg.id) : 'station=' + encodeURIComponent(cfg.stop)) +
-        '&limit=' + (filtered ? 80 : 30) + '&showCancelled=1' + FIELDS,
+    loadStop(0);
+  }
+  function loadStop(i) {
+    var stop = cfg.stops[i];
+    function next() {
+      merge(); draw();
+      if (i + 1 < cfg.stops.length) loadStop(i + 1); else loading = false;
+    }
+    get('/v1/stationboard?' + (stop.id ? 'id=' + encodeURIComponent(stop.id) : 'station=' + encodeURIComponent(stop.name)) +
+        '&limit=' + (cfg.lines || cfg.to ? 80 : 30) + '&showCancelled=1' + FIELDS,
       function (data) {
-        loading = false;
-        var name = (data.station && data.station.name) || cfg.stop || '';
-        city = name.indexOf(', ') > 0 ? name.split(', ')[0] : '';
-        deps = convert(data); failed = false; lastOk = now();
-        draw();
+        var name = (data.station && data.station.name) || stop.name;
+        stop.deps = convert(data, stop, name.indexOf(', ') > 0 ? name.split(', ')[0] : '');
+        stop.ok = now(); stop.failed = false;
+        next();
       },
-      function () { loading = false; failed = true; draw(); });
+      function () { stop.failed = true; next(); });
   }
   function tick() {
     ticks++;
@@ -317,29 +346,56 @@ button.pick.on { background: #000; color: #fff; }
   }
 
   // ---------- setup ----------
-  var picked = null;
+  var mine = [];
   function setup() {
     document.body.style.background = '#fff'; document.body.style.overflow = 'auto';
     $('board').style.display = 'none'; $('setup').style.display = 'block';
     $('q').value = cfg.stop || ''; $('lines').value = cfg.lines || '';
-    $('to').value = cfg.to || ''; $('walk').value = cfg.walk || 0; $('turn').checked = cfg.turn === '1';
-    if (cfg.id) picked = { id: cfg.id, name: cfg.stop };
+    $('to').value = cfg.to || ''; $('turn').checked = cfg.turn === '1';
+    mine = [];
+    for (var i = 0; i < cfg.stops.length; i++) if (cfg.stops[i].id) mine.push({ id: cfg.stops[i].id, name: cfg.stops[i].name, walk: cfg.stops[i].walk });
+    $('q').value = ''; showMine();
   }
   function say(box, text) { clear(box); box.appendChild(el('p', '', text)); }
+  function showMine() {
+    var box = $('mine'), t, b, i;
+    clear(box);
+    if (!mine.length) return;
+    box.appendChild(el('label', '', 'Your stops, with minutes to walk there'));
+    t = el('table', 'mine'); b = el('tbody'); t.appendChild(b);
+    for (i = 0; i < mine.length; i++) b.appendChild(mineRow(mine[i]));
+    box.appendChild(t);
+  }
+  function mineRow(s) {
+    var tr = el('tr'), w = el('td', 'w'), x = el('td', 'x'), f = el('input'), b = el('button', '', 'Remove');
+    f.type = 'text'; f.value = s.walk;
+    f.setAttribute('aria-label', 'Minutes to walk to ' + s.name);
+    f.onchange = f.onkeyup = function () { s.walk = Math.max(0, parseInt(f.value, 10) || 0); };
+    b.type = 'button';
+    b.onclick = function () {
+      for (var i = 0; i < mine.length; i++) if (mine[i] === s) { mine.splice(i, 1); break; }
+      showMine();
+    };
+    tr.appendChild(el('td', '', s.name)); w.appendChild(f); x.appendChild(b); tr.appendChild(w); tr.appendChild(x);
+    return tr;
+  }
   function choice(s) {
     var b = el('button', 'pick', s.name);
     b.type = 'button';
     b.onclick = function () {
-      var all = $('found').getElementsByTagName('button'), i;
-      for (i = 0; i < all.length; i++) all[i].className = 'pick';
-      b.className = 'pick on'; picked = s; $('q').value = s.name; clear($('msg'));
+      var i;
+      clear($('msg'));
+      for (i = 0; i < mine.length; i++) if (mine[i].id === s.id) return;
+      if (mine.length >= MAX_STOPS) { say($('found'), 'You can add up to ' + MAX_STOPS + ' stops. Remove one first.'); return; }
+      mine.push({ id: s.id, name: s.name, walk: 0 });
+      clear($('found')); $('q').value = ''; showMine();
     };
     return b;
   }
   $('search').onsubmit = function () {
     var q = trim($('q').value);
     if (!q) return false;
-    picked = null; say($('found'), 'Searching\u2026');
+    say($('found'), 'Searching\u2026');
     get('/v1/locations?type=station&query=' + encodeURIComponent(q), function (data) {
       var a = data.stations || [], i, n = 0;
       clear($('found'));
@@ -349,11 +405,13 @@ button.pick.on { background: #000; color: #fff; }
     return false;
   };
   $('save').onsubmit = function () {
-    if (!picked) { say($('msg'), 'Search for a stop and tap it first.'); return false; }
-    var u = '?id=' + encodeURIComponent(picked.id) + '&stop=' + encodeURIComponent(picked.name);
+    if (!mine.length) { say($('msg'), 'Search for a stop and tap it first.'); return false; }
+    var ids = [], names = [], walks = [], any = false, i, u;
+    for (i = 0; i < mine.length; i++) { ids.push(mine[i].id); names.push(encodeURIComponent(mine[i].name)); walks.push(mine[i].walk); if (mine[i].walk) any = true; }
+    u = '?id=' + ids.join(',') + '&stop=' + names.join('%7C');
+    if (any) u += '&walk=' + walks.join(',');
     if (trim($('lines').value)) u += '&lines=' + encodeURIComponent(trim($('lines').value));
     if (trim($('to').value)) u += '&to=' + encodeURIComponent(trim($('to').value));
-    if (parseInt($('walk').value, 10) > 0) u += '&walk=' + parseInt($('walk').value, 10);
     if ($('turn').checked) u += '&turn=1';
     location.href = location.pathname + u;
     return false;
@@ -362,7 +420,7 @@ button.pick.on { background: #000; color: #fff; }
   size();
   window.onresize = function () { size(); if (timer) draw(); };
   var timer = null;
-  if (cfg.id || cfg.stop) {
+  if (cfg.stops.length) {
     $('board').style.display = 'block';
     document.body.style.background = '#000'; document.body.style.overflow = 'hidden';
     $('board').onclick = function () { if (goFull()) return; clearInterval(timer); timer = null; setup(); };
