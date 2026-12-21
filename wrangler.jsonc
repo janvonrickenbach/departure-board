@@ -1,0 +1,6 @@
+{
+  // Cloudflare Worker that serves the board to old e-readers over plain http
+  "name": "tram",
+  "main": "worker.js",
+  "compatibility_date": "2025-01-01"
+}
